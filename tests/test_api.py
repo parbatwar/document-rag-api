@@ -519,3 +519,14 @@ class TestPromptHygiene:
         system_prompt = calls[0][0]["content"]
         assert "ISO 8601" in system_prompt
         assert "Never mention" in system_prompt
+
+    def test_the_prompt_forbids_claiming_unsent_confirmations(self, client, stub_llm):
+        """
+        Found by running live: the assistant said a confirmation email had
+        been sent. Booking stores a row and sends nothing.
+        """
+        calls = stub_llm(_assistant("ok"))
+        client.post("/chat", json={"message": "book an interview"})
+
+        system_prompt = calls[0][0]["content"]
+        assert "never say a confirmation" in system_prompt.lower()

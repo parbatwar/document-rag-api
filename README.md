@@ -186,7 +186,7 @@ detail is missing the assistant asks for it rather than inventing one, and
 pytest
 ```
 
-84 tests. The language model is stubbed throughout, so the suite needs no API
+85 tests. The language model is stubbed throughout, so the suite needs no API
 key and makes no network calls. Everything around the model is real: documents
 are embedded and stored in Qdrant, history goes to Redis, bookings go to
 SQLite. The tests use a separate Qdrant collection, Redis database and SQLite
@@ -277,6 +277,11 @@ differently on each, which a single blanket 400 would prevent.
 waits for the interval the provider states and retries up to twice before
 giving up. Groq's free tier allows 8,000 tokens per minute, which a long
 conversation can reach.
+
+**The prompt constrains what the model may claim.** Live testing showed it
+telling the user a confirmation email had been sent; booking stores a row and
+sends nothing. The prompt now forbids describing actions the tool did not
+take, which is tested.
 
 **A completed booking is never lost to a later failure.** The tool loop makes
 two model calls: one to request the booking and one to word the reply. If the
