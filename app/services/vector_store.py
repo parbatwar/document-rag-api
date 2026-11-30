@@ -126,16 +126,25 @@ def search(
         with_payload=True,
     ).points
 
-    return [
-        {
-            "score": hit.score,
-            "text": hit.payload["text"],
-            "document_id": hit.payload["document_id"],
-            "filename": hit.payload["filename"],
-            "chunk_index": hit.payload["chunk_index"],
-        }
-        for hit in hits
-    ]
+    results: list[dict] = []
+    for hit in hits:
+        payload = hit.payload
+        if not payload:
+            # with_payload=True should make this impossible, but a point
+            # written by anything other than store_chunks would carry none,
+            # and skipping it beats raising on a key that is not there.
+            logger.warning("Skipping search hit %s with no payload", hit.id)
+            continue
+        results.append(
+            {
+                "score": hit.score,
+                "text": payload["text"],
+                "document_id": payload["document_id"],
+                "filename": payload["filename"],
+                "chunk_index": payload["chunk_index"],
+            }
+        )
+    return results
 
 
 def delete_document(document_id: str) -> None:

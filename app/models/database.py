@@ -8,10 +8,17 @@ chunked, and which interviews have been booked.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime, timezone
 
 from sqlalchemy import DateTime, Integer, String, create_engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    Session,
+    mapped_column,
+    sessionmaker,
+)
 
 from app.config import get_settings
 
@@ -80,7 +87,7 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
 
 
-def get_db():
+def get_db() -> Iterator[Session]:
     """FastAPI dependency: one session per request, always closed."""
     db = SessionLocal()
     try:
