@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     # LLM (provider chosen at runtime; no SDK, plain HTTP)
     llm_provider: str = "groq"
     llm_api_key: str = ""
-    llm_model: str = "llama-3.3-70b-versatile"
+    llm_model: str = "openai/gpt-oss-120b"
 
 
 @lru_cache

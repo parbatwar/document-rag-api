@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.models.database import Document, get_db
 from app.schemas import DocumentSummary, UploadResponse
+from app.services import vector_store
 from app.services.chunking import ChunkingStrategy
 from app.services.extraction import EmptyDocumentError, UnsupportedFileTypeError
 from app.services.ingestion import NoChunksError, ingest_document
@@ -85,3 +86,24 @@ def list_documents(db: Session = Depends(get_db)) -> list[Document]:
     """List ingested documents, newest first."""
     stmt = select(Document).order_by(Document.uploaded_at.desc())
     return list(db.scalars(stmt).all())
+
+
+@router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_document(document_id: str, db: Session = Depends(get_db)) -> None:
+    """
+    Remove a document from both stores.
+
+    Qdrant is cleared first. If that fails the metadata row survives and the
+    document can be deleted again; the reverse order would leave unreachable
+    chunks behind with no record pointing at them.
+    """
+    document = db.get(Document, document_id)
+    if document is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No document with id '{document_id}'",
+        )
+
+    vector_store.delete_document(document_id)
+    db.delete(document)
+    db.commit()
