@@ -180,6 +180,42 @@ The `bookings` array in the response carries the stored reference. If a
 detail is missing the assistant asks for it rather than inventing one, and
 `GET /interviews` lists what has been booked.
 
+## Tests
+
+```
+pytest
+```
+
+79 tests. The language model is stubbed throughout, so the suite needs no API
+key and makes no network calls. Everything around the model is real: documents
+are embedded and stored in Qdrant, history goes to Redis, bookings go to
+SQLite. The tests use a separate Qdrant collection, Redis database and SQLite
+file, so running them never touches real data; the ones that need those
+services skip themselves if Docker is not up.
+
+What is covered:
+
+- **Chunking** - both strategies, overlap behaviour, boundary cases, and two
+  property tests over 300 randomly generated documents each: no chunk may
+  exceed its size limit, and no word of the source may be lost.
+- **Extraction** - file-type matching, undecodable bytes, whitespace handling,
+  and the empty-document rejection.
+- **Booking validation** - the model's arguments are untrusted input, so the
+  tests cover malformed emails, unparseable and past dates, missing keys, and
+  that nothing is written when validation fails.
+- **Endpoints** - every status code the API can return, document deletion
+  clearing both stores, retrieval restricted to one document, and the
+  retrieved text actually reaching the prompt.
+- **Conversation memory** - a follow-up turn seeing the previous exchange,
+  separate sessions staying separate, clearing a session, and the history cap.
+- **The tool loop** - a successful booking, a rejected one being handed back to
+  the model rather than failing the request, a hallucinated email address, an
+  unknown tool name, and malformed tool arguments.
+
+The suite was checked by mutation: reintroducing the chunking overlap bug,
+removing the past-date check, ignoring the document filter and disabling the
+history cap each made the relevant test fail, and only that test.
+
 ## Design notes
 
 **Two chunking strategies, selectable per upload.** `fixed` cuts every N words
@@ -266,5 +302,12 @@ app/
     llm.py               chat completions over httpx
     booking.py           the book_interview tool and its validation
     chat.py              retrieval, prompting, the tool loop
+tests/
+  conftest.py            fixtures: isolated stores, the stubbed model
+  test_chunking.py       both strategies, plus property tests
+  test_extraction.py     file types and whitespace
+  test_booking.py        validation of the model's arguments
+  test_api.py            endpoints, memory, the tool loop
 docker-compose.yml       Qdrant and Redis
+pytest.ini               test configuration
 ```
