@@ -12,7 +12,7 @@ from app.models.database import Interview, get_db
 from app.schemas import ChatRequest, ChatResponse, InterviewSummary
 from app.services import memory
 from app.services.chat import answer_question
-from app.services.llm import LLMError, LLMNotConfiguredError
+from app.services.llm import LLMError, LLMNotConfiguredError, LLMRateLimitError
 
 router = APIRouter(tags=["chat"])
 
@@ -39,6 +39,19 @@ def chat(request: ChatRequest, db: Session = Depends(get_db)) -> ChatResponse:
     except LLMNotConfiguredError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    except LLMRateLimitError as exc:
+        # Temporary, so 429 with a Retry-After rather than a 502 that reads
+        # as though the request itself was wrong.
+        headers = (
+            {"Retry-After": str(int(exc.retry_after) + 1)}
+            if exc.retry_after is not None
+            else None
+        )
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+            headers=headers,
         ) from exc
     except LLMError as exc:
         raise HTTPException(

@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.models.database import Interview, SessionLocal
-from app.services.llm import LLMError, LLMNotConfiguredError
+from app.services.llm import LLMError, LLMNotConfiguredError, LLMRateLimitError
 
 from .conftest import needs_qdrant, needs_redis
 
@@ -423,3 +423,99 @@ class TestLLMFailures:
         monkeypatch.setattr("app.services.chat.chat_completion", boom)
         response = client.post("/chat", json={"message": "hello"})
         assert response.status_code == 503
+
+class TestRateLimiting:
+    def test_a_rate_limit_is_429_not_502(self, client, monkeypatch):
+        """
+        A rate limit is temporary, so it must not read as a rejection.
+
+        Found by running against the real provider: Groq's free tier caps
+        tokens per minute, and the original code reported that as a 502.
+        """
+
+        def limited(*args, **kwargs):
+            raise LLMRateLimitError("rate limited", retry_after=12.0)
+
+        monkeypatch.setattr("app.services.chat.chat_completion", limited)
+        response = client.post("/chat", json={"message": "hello"})
+
+        assert response.status_code == 429
+        assert response.headers["retry-after"] == "13"
+
+    def test_a_rate_limit_without_a_hint_still_returns_429(self, client, monkeypatch):
+        def limited(*args, **kwargs):
+            raise LLMRateLimitError("rate limited", retry_after=None)
+
+        monkeypatch.setattr("app.services.chat.chat_completion", limited)
+        response = client.post("/chat", json={"message": "hello"})
+
+        assert response.status_code == 429
+        assert "retry-after" not in response.headers
+
+
+class TestBookingSurvivesAFailure:
+    def test_a_completed_booking_is_reported_even_if_the_model_then_fails(
+        self, client, stub_llm, monkeypatch
+    ):
+        """
+        The write already happened, so the caller must hear about it.
+
+        Found by running live: the interview was stored, the follow-up model
+        call hit a rate limit, and the response was a 502 that lost it.
+        """
+        scheduled = _future_iso()
+        replies = [
+            _tool_call(
+                "book_interview",
+                {
+                    "full_name": "Parbat Sunuwar",
+                    "email": "parbat@example.com",
+                    "scheduled_at": scheduled,
+                },
+            )
+        ]
+
+        def flaky(messages, tools=None, **kwargs):
+            if replies:
+                return replies.pop(0)
+            raise LLMRateLimitError("rate limited", retry_after=5.0)
+
+        monkeypatch.setattr("app.services.chat.chat_completion", flaky)
+
+        response = client.post("/chat", json={"message": "book it", "session_id": "s"})
+
+        assert response.status_code == 200
+        body = response.json()
+        assert len(body["bookings"]) == 1
+        assert "Booked for Parbat Sunuwar" in body["answer"]
+
+        db = SessionLocal()
+        try:
+            assert db.query(Interview).count() == 1
+        finally:
+            db.close()
+
+    def test_a_failure_with_no_booking_still_propagates(self, client, monkeypatch):
+        """Only a completed booking justifies swallowing the error."""
+
+        def boom(*args, **kwargs):
+            raise LLMRateLimitError("rate limited", retry_after=5.0)
+
+        monkeypatch.setattr("app.services.chat.chat_completion", boom)
+        assert client.post("/chat", json={"message": "hello"}).status_code == 429
+
+
+class TestPromptHygiene:
+    def test_the_prompt_forbids_mentioning_formats_to_the_user(
+        self, client, stub_llm
+    ):
+        """
+        Found by running live: the assistant asked the person for "ISO 8601
+        format", which is an implementation detail leaking into the chat.
+        """
+        calls = stub_llm(_assistant("ok"))
+        client.post("/chat", json={"message": "book an interview"})
+
+        system_prompt = calls[0][0]["content"]
+        assert "ISO 8601" in system_prompt
+        assert "Never mention" in system_prompt

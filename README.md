@@ -186,7 +186,7 @@ detail is missing the assistant asks for it rather than inventing one, and
 pytest
 ```
 
-79 tests. The language model is stubbed throughout, so the suite needs no API
+84 tests. The language model is stubbed throughout, so the suite needs no API
 key and makes no network calls. Everything around the model is real: documents
 are embedded and stored in Qdrant, history goes to Redis, bookings go to
 SQLite. The tests use a separate Qdrant collection, Redis database and SQLite
@@ -211,10 +211,17 @@ What is covered:
 - **The tool loop** - a successful booking, a rejected one being handed back to
   the model rather than failing the request, a hallucinated email address, an
   unknown tool name, and malformed tool arguments.
+- **Rate limiting and partial failure** - a 429 mapped correctly with its
+  `Retry-After` header, and a booking that completed before a later model call
+  failed still being reported to the caller.
 
 The suite was checked by mutation: reintroducing the chunking overlap bug,
-removing the past-date check, ignoring the document filter and disabling the
-history cap each made the relevant test fail, and only that test.
+removing the past-date check, ignoring the document filter, disabling the
+history cap, removing the booking-preservation guard and reverting the rate
+limit to a 502 each made the relevant test fail, and only that test.
+
+`mypy app --ignore-missing-imports` reports no issues, and every function
+argument and return value is annotated.
 
 ## Design notes
 
@@ -262,8 +269,20 @@ actual content.
 retrieved text, and the same question should give a repeatable answer.
 
 **Errors are specific.** An unsupported extension is a 415, a PDF with no text
-layer is a 422, an unreachable model is a 502 and a missing API key is a 503.
-A caller can act differently on each, which a single blanket 400 would prevent.
+layer is a 422, an unreachable model is a 502, a rate limit is a 429 with a
+`Retry-After` header and a missing API key is a 503. A caller can act
+differently on each, which a single blanket 400 would prevent.
+
+**Rate limits are retried, not reported.** A 429 is temporary, so the client
+waits for the interval the provider states and retries up to twice before
+giving up. Groq's free tier allows 8,000 tokens per minute, which a long
+conversation can reach.
+
+**A completed booking is never lost to a later failure.** The tool loop makes
+two model calls: one to request the booking and one to word the reply. If the
+second fails, the interview has already been written, so the turn is
+summarised locally and returned as a success rather than an error that hides
+what happened.
 
 ## Known limitations
 
@@ -279,6 +298,10 @@ A caller can act differently on each, which a single blanket 400 would prevent.
 - Uploading the same file twice creates two documents and duplicates its
   chunks in retrieval. Deduplicating on a content hash would prevent it.
 - There is no authentication. Every endpoint is open.
+- On a free provider tier, a long conversation can exceed the tokens-per-minute
+  allowance. Requests are retried, but a sustained burst still returns a 429.
+- Retrieval is pure vector similarity. A hybrid of keyword and vector search
+  would handle exact terms such as part numbers better.
 
 ## Project layout
 
