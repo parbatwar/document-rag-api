@@ -188,7 +188,7 @@ def answer_question(
 
     # Loop because a tool result may prompt another tool call, for example
     # after the model is told the first date was invalid.
-    for _ in range(MAX_TOOL_ROUNDS):
+    for round_number in range(MAX_TOOL_ROUNDS):
         try:
             message = chat_completion(messages, tools=[BOOK_INTERVIEW_TOOL])
         except LLMError:
@@ -212,8 +212,9 @@ def answer_question(
         tool_results, new_bookings = _run_tool_calls(db, session_id, tool_calls)
         messages.extend(tool_results)
         bookings.extend(new_bookings)
-    else:
-        logger.warning("Tool loop hit its limit for session %s", session_id)
+
+        if round_number == MAX_TOOL_ROUNDS - 1:
+            logger.warning("Tool loop hit its limit for session %s", session_id)
 
     answer = (message.get("content") or "").strip() or (
         "I could not produce an answer for that."
